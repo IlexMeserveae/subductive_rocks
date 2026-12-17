@@ -98,28 +98,27 @@ mod quaternions {
     use std::ops::{Add, Div, Mul, Neg, Sub};
 
     #[derive(Copy, Clone, Debug)]
-    pub struct Quaternion { pub x: f64, pub i: f64, pub j: f64, pub k: f64 }
+    pub struct Quaternion { pub x: f64, pub v: VQuaternion }
     impl Quaternion {
+        pub const fn pair(x: f64, v: VQuaternion) -> Quaternion { Quaternion { x, v } }
         pub const fn new(x: f64, i: f64, j: f64, k: f64) -> Quaternion {
-            Quaternion { x, i, j, k }
+            Quaternion::pair(x, VQuaternion::new(i, j, k))
         }
+        pub fn conjugate(&self) -> Quaternion { Quaternion { v: -self.v, ..*self } }
+        pub fn norm(&self) -> f64 { self.x * self.x + self.v.norm() }
+        pub fn inverse(&self) -> Quaternion { self.conjugate() / self.norm() }
     }
     impl Mul for Quaternion {
         type Output = Quaternion;
         fn mul(self, rhs: Quaternion) -> Quaternion {
-            Quaternion::new(
-                self.x * rhs.x - self.i * rhs.i - self.j * rhs.j - self.k * rhs.k,
-                self.x * rhs.i + self.i * rhs.x + self.j * rhs.k - self.k * rhs.j,
-                self.x * rhs.j + self.j * rhs.x + self.k * rhs.i - self.i * rhs.k,
-                self.x * rhs.k + self.k * rhs.x + self.i * rhs.j - self.j * rhs.i,
-            )
+            Quaternion::pair(self.x * rhs.x - self.v.dot(&rhs.v),
+                self.x * rhs.v + self.v * rhs.x + self.v.cross(&rhs.v))
         }
     }
     impl Mul<f64> for Quaternion {
         type Output = Quaternion;
         fn mul(self, rhs: f64) -> Quaternion {
-            Quaternion::new(self.x * rhs, self.i * rhs,
-                            self.j * rhs, self.k * rhs)
+            Quaternion::pair(self.x * rhs, self.v * rhs)
         }
     }
     impl Mul<Quaternion> for f64 {
@@ -137,12 +136,24 @@ mod quaternions {
         pub const fn new(i: f64, j: f64, k: f64) -> VQuaternion {
             VQuaternion { i, j, k }
         }
-        pub fn modulus(&self) -> f64 {
-            (self.i * self.i + self.j * self.j + self.k * self.k).sqrt()
-        }
+        pub fn norm(&self) -> f64 { VQuaternion::dot(self, self) }
         pub fn unit(&self) -> (f64, VQuaternion) {
-            let r = self.modulus();
+            let r = self.norm().sqrt();
             (r, *self / r)
+        }
+        pub fn exp(&self) -> Quaternion {
+            let (r, n) = self.unit();
+            Quaternion { x: r.cos(), v: n * r.sin() }
+        }
+        pub fn dot(&self, rhs: &VQuaternion) -> f64 {
+            self.i * rhs.i + self.j * rhs.j + self.k * rhs.k
+        }
+        pub fn cross(&self, rhs: &VQuaternion) -> VQuaternion {
+            VQuaternion::new(
+                self.j * rhs.k - self.k * rhs.j,
+                self.k * rhs.i - self.i * rhs.k,
+                self.i * rhs.j - self.j * rhs.i,
+            )
         }
     }
     impl Add for VQuaternion {
