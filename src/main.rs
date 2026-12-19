@@ -5,10 +5,14 @@ pub(crate) mod logic;
 mod testing;
 
 fn main() {
-    algorithm_benchmarking::benchmark();
+    #[cfg(feature = "benchmarking")]
+    { benchmarking::benchmark_rotation_algos(); return; }
+
+    // Program stuff
 }
 
-mod algorithm_benchmarking {
+#[cfg(feature = "benchmarking")]
+mod benchmarking {
     use crate::maths::quaternions::Quaternion;
     use crate::maths::QVector;
     use rand_core::{Rng, SeedableRng};
@@ -28,7 +32,7 @@ mod algorithm_benchmarking {
     }
 
     fn empty<T: Default, const N: usize>() -> [T; N] { array::from_fn(|_| Default::default()) }
-    pub fn benchmark() {
+    pub fn benchmark_rotation_algos() {
         const P: usize = 100;
         const V: usize = 5;
 
@@ -104,8 +108,8 @@ mod algorithm_benchmarking {
         println!("Method 1: {}ns", d1.as_nanos());
         println!("Direct QVector computation\n");
         println!("Method 2: {}ns", d2.as_nanos());
-        println!("Basic quaternion computation\n");
+        println!("Basic Quaternion computation\n");
         println!("Method 3: {}ns", d3.as_nanos());
-        println!("Optimised quaternion computation\n");
+        println!("Optimised Quaternion computation\n");
     }
 }

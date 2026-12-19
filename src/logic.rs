@@ -76,4 +76,3 @@ struct Controller {
     instructions: HashMap<PlateId, Sequence<Instruction>>,
     cache: HashMap<PlateId, Sequence<CacheEntry>>,
 }
-
