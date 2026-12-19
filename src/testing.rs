@@ -70,7 +70,7 @@ mod test_maths {
                 -33.2,
                 FACTOR * 5.5 + FACTOR * 10.4);
 
-            assert_vec(6, vec.conjugation(&point), target);
+            assert_vec(6, vec._conjugation(&point), target);
         }
     }
     mod test_quaternions {
