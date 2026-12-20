@@ -102,3 +102,14 @@ mod test_maths {
         }
     }
 }
+
+mod test_logic {
+    pub use crate::logic::*;
+
+    #[test]
+    fn test_controller() {
+        let mut controller = Controller::new();
+
+        todo!()
+    }
+}
