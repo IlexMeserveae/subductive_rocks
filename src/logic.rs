@@ -170,6 +170,12 @@ impl FromStr for GeoTime {
         Ok(GeoTime::from_kyr(s.parse::<u32>().map_err(|_| ())? * 1000))
     }
 }
+impl FromStr for SeqElement<Instruction> {
+    type Err = ();
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        parse_instruction(s).ok_or(())
+    }
+}
 impl FromStr for Sequence<Instruction> {
     type Err = ();
     fn from_str(s: &str) -> Result<Self, Self::Err> {

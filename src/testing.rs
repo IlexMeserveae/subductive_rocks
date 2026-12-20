@@ -107,34 +107,28 @@ mod test_logic {
     use std::collections::HashMap;
     pub use crate::logic::*;
 
-
-    //noinspection RsAssertEqual
-    #[test]
-    fn test_controller() {
-        let mut controller = Controller::new();
-
+    fn test_seq_parsing() -> [Sequence<Instruction>; 4] {
         let seq1 = "\
         0000 0100 r -0.15 043 +025
         0100 0200 r -0.21 055 +019
         0200 0300 r +0.04 010 -177
         ".parse::<Sequence<Instruction>>();
         let seq2 = "\
-        0000 0200 f 100
-        0200 0300 r +0.13 085 -062
+        0000 0200 follow 100
+        0200 0300 rotate +0.13 085 -062
         ".parse::<Sequence<Instruction>>();
         let seq3 = "\
         0000 0200 f 100
         0100 0300 r +0.13 085 -062
         ".parse::<Sequence<Instruction>>();
         let seq4 = "\
-        0000 0100 r -0.20 063 +125
-        0100 0300 f 200
+        0100 to 0200 r -0.20 063 +125
+        0200 to 0300 f 200
         ".parse::<Sequence<Instruction>>();
         let seq5 = "\
-        0000 0100 r -0.20 063 +125
-        0100 0300 f 500
+        0000 to 0100 rotate -0.20 about 063 +125
+        0100 to 0300 follow 400
         ".parse::<Sequence<Instruction>>();
-        let seq6 = seq2.clone();
 
         assert!(seq1.is_ok());
         assert!(seq2.is_ok());
@@ -142,16 +136,53 @@ mod test_logic {
         assert!(seq4.is_ok());
         assert!(seq5.is_ok());
 
-        let r1 = controller.insert_seq(PlateId::force(100), seq1.unwrap());
-        let r2 = controller.insert_seq(PlateId::force(200), seq2.unwrap());
-        let r4 = controller.insert_seq(PlateId::force(400), seq4.unwrap());
-        let r5 = controller.insert_seq(PlateId::force(500), seq5.unwrap());
-        let r6 = controller.insert_seq(PlateId::force(200), seq6.unwrap());
+        [seq1, seq2, seq4, seq5].map(|x| x.unwrap())
+    }
+
+    //noinspection RsAssertEqual
+    fn test_insert_seq() -> Controller {
+
+        let mut controller = Controller::new();
+
+        let seq = test_seq_parsing();
+
+        let r1 = controller.insert_seq(PlateId::force(100), seq[0].clone());
+        let r2 = controller.insert_seq(PlateId::force(200), seq[1].clone());
+        let r3 = controller.insert_seq(PlateId::force(300), seq[2].clone());
+        let r4 = controller.insert_seq(PlateId::force(400), seq[3].clone());
+        let r5 = controller.insert_seq(PlateId::force(200), seq[1].clone());
 
         assert!(r1 == true);
         assert!(r2 == true);
-        assert!(r4 == true);
+        assert!(r3 == true);
+        assert!(r4 == false);
         assert!(r5 == false);
-        assert!(r6 == false);
+
+        controller
+    }
+
+    //noinspection RsAssertEqual
+    #[test]
+    fn test_controller() {
+        let mut controller = test_insert_seq();
+
+        let i1 = "0300 0400 r +0.11 013 +165"
+            .parse::<SeqElement<Instruction>>();
+        let i2 = "0300 0400 f 0100"
+            .parse::<SeqElement<Instruction>>();
+        let i3 = "0000 0100 f 0100".
+            parse::<SeqElement<Instruction>>();
+
+        assert!(i1.is_ok());
+        assert!(i2.is_ok());
+        assert!(i3.is_ok());
+
+        let r1 = controller.insert_instruction(PlateId::force(100), i1.unwrap());
+        let r2 = controller.insert_instruction(PlateId::force(200), i2.unwrap());
+        let r3 = controller.insert_instruction(PlateId::force(300), i3.unwrap());
+
+        assert!(r1 == true);
+        assert!(r2 == true);
+        assert!(r3 == false);
     }
 }
