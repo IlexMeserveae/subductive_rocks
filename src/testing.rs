@@ -139,9 +139,8 @@ mod test_logic {
         [seq1, seq2, seq4, seq5].map(|x| x.unwrap())
     }
 
-    //noinspection RsAssertEqual
-    fn test_insert_seq() -> Controller {
 
+    fn test_insert_seq() -> Controller {
         let mut controller = Controller::new();
 
         let seq = test_seq_parsing();
@@ -152,18 +151,17 @@ mod test_logic {
         let r4 = controller.insert_seq(PlateId::force(400), seq[3].clone());
         let r5 = controller.insert_seq(PlateId::force(200), seq[1].clone());
 
-        assert!(r1 == true);
-        assert!(r2 == true);
-        assert!(r3 == true);
-        assert!(r4 == false);
-        assert!(r5 == false);
+        assert_eq!(r1, true);
+        assert_eq!(r2, true);
+        assert_eq!(r3, true);
+        assert_eq!(r4, false);
+        assert_eq!(r5, false);
 
         controller
     }
 
-    //noinspection RsAssertEqual
-    #[test]
-    fn test_controller() {
+
+    fn test_insert_inst() -> Controller {
         let mut controller = test_insert_seq();
 
         let i1 = "0300 0400 r +0.11 013 +165"
@@ -181,8 +179,19 @@ mod test_logic {
         let r2 = controller.insert_instruction(PlateId::force(200), i2.unwrap());
         let r3 = controller.insert_instruction(PlateId::force(300), i3.unwrap());
 
-        assert!(r1 == true);
-        assert!(r2 == true);
-        assert!(r3 == false);
+        assert_eq!(r1, true);
+        assert_eq!(r2, true);
+        assert_eq!(r3, false);
+
+        controller
+    }
+
+    #[test]
+    fn test_cache() {
+        let mut controller = test_insert_inst();
+
+        let result = controller.cache_many(GeoTime::zero());
+
+        assert_eq!(result, Some(true));
     }
 }

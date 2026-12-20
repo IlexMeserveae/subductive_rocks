@@ -30,7 +30,7 @@ impl Add for GeoTime {
     fn add(mut self, rhs: Self) -> GeoTime { self += rhs; self }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct SeqElement<T> { start: GeoTime, end: GeoTime, value: T }
 impl<T> SeqElement<T> {
     pub fn new(start: GeoTime, end: GeoTime, value: T) -> Option<Self> {
@@ -44,6 +44,11 @@ impl<T> SeqElement<T> {
     pub fn value_mut(&mut self) -> &mut T { &mut self.value }
     pub fn as_ref(&self) -> SeqElement<&T> {
         SeqElement { start: self.start, end: self.end,  value: self.value() }
+    }
+}
+impl<T: Clone> SeqElement<&T> {
+    pub fn cloned(self) -> SeqElement<T> {
+        SeqElement { start: self.start, end: self.end, value: T::clone(self.value()) }
     }
 }
 
@@ -79,12 +84,16 @@ impl<T> Sequence<T> {
         true
     }
     pub fn pop(&mut self) -> Option<SeqElement<T>> { self.seq.pop() }
-    pub fn get(&self, time: GeoTime) -> Option<SeqElement<&T>> {
-        if time < self.start()? || time >= self.end()? { return None; }
+    pub fn get_inclusive(&self, time: GeoTime) -> Option<SeqElement<&T>> {
+        if time < self.start()? || time > self.end()? { return None; }
         let idx = self.seq.binary_search_by_key(&time, SeqElement::start)
             .unwrap_or_else(|idx| idx - 1);
 
         (&self.seq[idx]).as_ref().into()
+    }
+    pub fn get_exclusive(&self, time: GeoTime) -> Option<SeqElement<&T>> {
+        if time == self.end()? { return None; }
+        self.get_inclusive(time)
     }
     pub fn get_exactly(&self, time: GeoTime) -> Option<&T> {
         let idx = self.seq.binary_search_by_key(&time, SeqElement::start).ok()?;
@@ -202,6 +211,11 @@ pub enum Instruction {
     Absolute(QVector),
     Relative(PlateId),
 }
+impl Default for Instruction {
+    fn default() -> Self { Instruction::Absolute(QVector::default()) }
+}
+
+#[derive(Clone, Default)]
 pub struct Cached { pub pos: Quaternion, pub vel: QVector }
 impl Cached {
     pub fn new(pos: Quaternion, vel: QVector) -> Cached {
@@ -239,40 +253,67 @@ impl Controller {
     pub fn get_cache_mut(&mut self, id: PlateId) -> Option<&mut Sequence<Cached>> {
         self.cache.get_mut(&id)
     }
-    pub fn get_entry(&self, id: PlateId, time: GeoTime) -> Option<SeqElement<&Cached>> {
-        self.cache.get(&id)?.get(time)
-    }
     pub fn get_position(&self, id: PlateId, time: GeoTime) -> Option<Quaternion> {
-        self.cache.get(&id)?.get(time).map(|elem| elem.value.calculate(time, elem.start))
+        self.cache.get(&id)?.get_inclusive(time).map(|elem| elem.value.calculate(time, elem.start))
     }
+    fn fetch_inclusive(&self, id: PlateId, time: GeoTime) -> Option<Result<SeqElement<&Cached>, ()>> {
+        match self.cache.get(&id) {
+            Some(seq) => Ok(seq.get_inclusive(time)?),
+            None => Err(()),
+        }.into()
+    }
+    fn fetch_exclusive(&self, id: PlateId, time: GeoTime) -> Option<Result<SeqElement<&Cached>, ()>> {
+        match self.cache.get(&id) {
+            Some(seq) => Ok(seq.get_exclusive(time)?),
+            None => Err(()),
+        }.into()
+    }
+
     pub fn cache_one(&mut self, id: PlateId, time: GeoTime) -> Option<bool> {
         if self.cache.get(&id).map_or(false, |seq|
-            !seq.contains(time)) { return Some(false); }
+            seq.contains(time)) { return Some(false); }
 
-        let elem = self.instructions.get(&id)?.get(time)?;
+        let elem = self.instructions.get(&id)?.get_exclusive(time)?;
+
         let result = match **elem.value() {
             Instruction::Absolute(vel) => {
-                let elem2 = self.cache.get(&id)?.get(time)?;
-                let cache = elem2.value();
-                let pos = cache.calculate(elem.start(), elem2.start());
-
-                SeqElement::new(elem.start(), elem.end(), Cached::new(pos, vel))
+                match self.fetch_inclusive(id, elem.start())? {
+                    Ok(elem2) => {
+                        let pos = elem2.value().calculate(elem.start(), elem2.start());
+                        SeqElement::new(elem.start(), elem.end(), Cached::new(pos, vel))
+                    }
+                    Err(()) => {
+                        let pos = Quaternion::default();
+                        SeqElement::new(elem.start(), elem.end(), Cached::new(pos, vel))
+                    },
+                }
             }
             Instruction::Relative(id2) => {
-                let elem2 = self.cache.get(&id2)?.get(time)?;
-                let cache = elem2.value();
-                let pos = self.get_position(id, elem.start())
-                    .unwrap_or_else(|| Quaternion::ID);
+                match self.fetch_exclusive(id2, time)? {
+                    Ok(elem2) => {
+                        let cache = elem2.value();
+                        let pos = self.get_position(id, elem.start())
+                            .unwrap_or_else(|| Quaternion::ID);
 
-                let end = min(elem.end(), elem2.end());
-                SeqElement::new(elem.start(), end, Cached::new(pos, cache.vel))
+                        let end = min(elem.end(), elem2.end());
+                        SeqElement::new(elem.start(), end, Cached::new(pos, cache.vel))
+                    },
+                    Err(()) => {
+                        let pos = self.get_position(id, elem.start())
+                            .unwrap_or_else(|| Quaternion::ID);
+                        let vel = QVector::default();
+
+                        SeqElement::new(elem.start(), elem.end(), Cached::new(pos, vel))
+                    }
+                }
             }
         }
             .expect("SeqElement should be valid!");
 
-        self.cache.entry(id)
-            .or_insert_with(|| Sequence::empty())
-            .push(result).into()
+        let seq = self.cache.entry(id)
+            .or_insert_with(|| Sequence::empty());
+
+        seq.push(result).into()
     }
     pub fn cache_many(&mut self, start: GeoTime) -> Option<bool> {
         let mut pairs = self.instructions.iter().map(|(id, seq)| {
@@ -282,7 +323,9 @@ impl Controller {
         pairs.sort_by_key(|&(_, time)| time);
 
         pairs.into_iter()
+            .inspect(|&p| println!("{:?}", p))
             .map(|(id, time)| self.cache_one(id, time))
+            .inspect(|&c| println!("{c:?}"))
             .fold(Some(true), |acc, val| match (acc, val) {
                 (Some(a), Some(b)) => Some(a && b),
                 _ => None

@@ -13,6 +13,9 @@ impl Quaternion {
     pub fn norm(&self) -> f64 { self.x * self.x + self.v.norm() }
     pub fn inverse(&self) -> Quaternion { self.conjugate() / self.norm() }
 }
+impl Default for Quaternion {
+    fn default() -> Self { Self::ID }
+}
 impl Mul for Quaternion {
     type Output = Quaternion;
     fn mul(self, rhs: Quaternion) -> Quaternion {
