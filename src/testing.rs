@@ -104,12 +104,54 @@ mod test_maths {
 }
 
 mod test_logic {
+    use std::collections::HashMap;
     pub use crate::logic::*;
 
+
+    //noinspection RsAssertEqual
     #[test]
     fn test_controller() {
         let mut controller = Controller::new();
 
-        todo!()
+        let seq1 = "\
+        0000 0100 r -0.15 043 +025
+        0100 0200 r -0.21 055 +019
+        0200 0300 r +0.04 010 -177
+        ".parse::<Sequence<Instruction>>();
+        let seq2 = "\
+        0000 0200 f 100
+        0200 0300 r +0.13 085 -062
+        ".parse::<Sequence<Instruction>>();
+        let seq3 = "\
+        0000 0200 f 100
+        0100 0300 r +0.13 085 -062
+        ".parse::<Sequence<Instruction>>();
+        let seq4 = "\
+        0000 0100 r -0.20 063 +125
+        0100 0300 f 200
+        ".parse::<Sequence<Instruction>>();
+        let seq5 = "\
+        0000 0100 r -0.20 063 +125
+        0100 0300 f 500
+        ".parse::<Sequence<Instruction>>();
+        let seq6 = seq2.clone();
+
+        assert!(seq1.is_ok());
+        assert!(seq2.is_ok());
+        assert!(seq3.is_err());
+        assert!(seq4.is_ok());
+        assert!(seq5.is_ok());
+
+        let r1 = controller.insert_seq(PlateId::force(100), seq1.unwrap());
+        let r2 = controller.insert_seq(PlateId::force(200), seq2.unwrap());
+        let r4 = controller.insert_seq(PlateId::force(400), seq4.unwrap());
+        let r5 = controller.insert_seq(PlateId::force(500), seq5.unwrap());
+        let r6 = controller.insert_seq(PlateId::force(200), seq6.unwrap());
+
+        assert!(r1 == true);
+        assert!(r2 == true);
+        assert!(r4 == true);
+        assert!(r5 == false);
+        assert!(r6 == false);
     }
 }

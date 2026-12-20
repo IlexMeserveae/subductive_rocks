@@ -1,11 +1,19 @@
+use core::str::Lines;
 use crate::maths::quaternions::Quaternion;
-use crate::maths::QVector;
+use crate::maths::{AxisAngle, QVector};
 use std::cmp::min;
 use std::collections::HashMap;
+use std::num::NonZero;
+use std::ops::Neg;
 use std::ops::{Add, AddAssign};
+use std::str::FromStr;
 
 #[derive(Eq, PartialEq, Hash, Copy, Clone, Debug)]
-pub struct PlateId(u32);
+pub struct PlateId(pub NonZero<u32>);
+impl PlateId {
+    pub fn force(id: u32) -> PlateId { PlateId(NonZero::new(id).unwrap()) }
+}
+
 #[derive(Default, Ord, PartialOrd, Eq, PartialEq, Copy, Clone, Debug)]
 pub struct GeoTime { kyr: u32 }
 impl GeoTime {
@@ -22,6 +30,7 @@ impl Add for GeoTime {
     fn add(mut self, rhs: Self) -> GeoTime { self += rhs; self }
 }
 
+#[derive(Clone)]
 pub struct SeqElement<T> { start: GeoTime, end: GeoTime, value: T }
 impl<T> SeqElement<T> {
     pub fn new(start: GeoTime, end: GeoTime, value: T) -> Option<Self> {
@@ -38,7 +47,18 @@ impl<T> SeqElement<T> {
     }
 }
 
+#[derive(Clone)]
 pub struct Sequence<T> { seq: Vec<SeqElement<T>> }
+impl Sequence<Instruction> {
+    pub fn follows(&self, id: PlateId) -> bool {
+        self.iter().any(|elem| {
+            match elem.value {
+                Instruction::Relative(id2) => id == id2,
+                _ => false
+            }
+        })
+    }
+}
 impl<T> Sequence<T> {
     pub fn empty() -> Self { Self { seq: Vec::new() } }
     pub fn new(seq: Vec<SeqElement<T>>) -> Option<Self> {
@@ -79,10 +99,102 @@ impl<T> Sequence<T> {
     }
 }
 
+fn parse_signed_f64(s: &str) -> Option<f64> {
+    match &s[0..=0] {
+        "+" => s[1..].parse::<f64>().ok(),
+        "-" => s[1..].parse::<f64>().ok().map(f64::neg),
+        _ => None,
+    }
+}
+fn ignore<'a, I: Iterator<Item=&'a str>>(iter: &mut I, pat: &str) -> Option<&'a str> {
+    match iter.next()? { s if pat == s => iter.next(), s => Some(s) }
+}
 
+fn parse_instruction(str: &str) -> Option<SeqElement<Instruction>> {
+    let mut split = str.split_whitespace();
+
+    let start = split.next()?.parse::<GeoTime>().ok()?;
+
+    let end = ignore(&mut split, "to")?.parse::<GeoTime>().ok()?;
+
+    let inst = match split.next()? {
+        "rotate" | "r" => {
+            let rot = parse_signed_f64(split.next()?)?;
+
+            let inc = ignore(&mut split, "about")?.parse::<f64>().ok()?;
+
+            let azi = parse_signed_f64(split.next()?)?;
+
+            let aa = AxisAngle::from_degrees(inc, azi, rot);
+            Instruction::Absolute(aa.to_vector())
+        }
+        "follow" | "f" => {
+            let id = split.next()?.parse::<NonZero<u32>>().ok()?;
+
+            Instruction::Relative(PlateId(id))
+        }
+        _ => { return None; }
+    };
+
+    if let Some(s) = split.next() && !s.starts_with('#') { return None; }
+
+    SeqElement::new(start, end, inst)
+}
+pub fn parse_sequence(lines: Lines) -> Option<Sequence<Instruction>> {
+    let seq = lines.filter(|str| !str.trim().is_empty())
+        .map(parse_instruction).collect::<Option<Vec<_>>>()?;
+
+    Sequence::new(seq)?.into()
+}
+pub fn parse_id(str: &str) -> Option<PlateId> {
+    let mut split = str.split(':');
+    let id = split.next()?.parse::<NonZero<u32>>().ok()?;
+
+    if !split.next()?.trim()
+        .split('#').next()?
+        .is_empty() { None } else { PlateId(id).into() }
+}
+pub fn parse_spin_paragraph(str: &str) -> Option<SpinParagraph> {
+    let mut lines = str.lines();
+    let id = parse_id(lines.next()?)?;
+    let seq = parse_sequence(lines)?;
+
+    if seq.follows(id) { return None; }
+
+    SpinParagraph(id, seq).into()
+}
+
+impl FromStr for GeoTime {
+    type Err = ();
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Ok(GeoTime::from_kyr(s.parse::<u32>().map_err(|_| ())? * 1000))
+    }
+}
+impl FromStr for Sequence<Instruction> {
+    type Err = ();
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        parse_sequence(s.lines()).ok_or(())
+    }
+}
+impl FromStr for PlateId {
+    type Err = ();
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        parse_id(s).ok_or(())
+    }
+}
+impl FromStr for SpinParagraph {
+    type Err = ();
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        parse_spin_paragraph(s).ok_or(())
+    }
+}
+
+pub struct SpinParagraph(PlateId, Sequence<Instruction>);
+
+#[derive(Copy, Clone, Debug)]
 pub enum Instruction {
     Absolute(QVector),
-    Relative(Quaternion, PlateId),
+    Relative(PlateId),
 }
 pub struct Cached { pub pos: Quaternion, pub vel: QVector }
 impl Cached {
@@ -101,7 +213,7 @@ pub struct Controller {
 impl Controller {
     pub fn new() -> Self { Self { instructions: HashMap::new(), cache: HashMap::new() } }
     pub fn insert_seq(&mut self, id: PlateId, seq: Sequence<Instruction>) -> bool {
-        if self.instructions.contains_key(&id) { return false; }
+        if self.instructions.contains_key(&id) || seq.follows(id) { return false; }
 
         self.instructions.insert(id, seq);
         true
@@ -131,22 +243,23 @@ impl Controller {
         if self.cache.get(&id).map_or(false, |seq|
             !seq.contains(time)) { return Some(false); }
 
-        let elem1 = self.instructions.get(&id)?.get(time)?;
-        let result = match **elem1.value() {
+        let elem = self.instructions.get(&id)?.get(time)?;
+        let result = match **elem.value() {
             Instruction::Absolute(vel) => {
                 let elem2 = self.cache.get(&id)?.get(time)?;
                 let cache = elem2.value();
-                let pos = cache.calculate(elem1.start(), elem2.start());
+                let pos = cache.calculate(elem.start(), elem2.start());
 
-                SeqElement::new(elem1.start(), elem1.end(), Cached::new(pos, vel))
+                SeqElement::new(elem.start(), elem.end(), Cached::new(pos, vel))
             }
-            Instruction::Relative(pos, id) => {
-                let elem2 = self.cache.get(&id)?.get(time)?;
+            Instruction::Relative(id2) => {
+                let elem2 = self.cache.get(&id2)?.get(time)?;
                 let cache = elem2.value();
-                let pos = cache.calculate(elem1.start(), elem2.start()) * pos;
+                let pos = self.get_position(id, elem.start())
+                    .unwrap_or_else(|| Quaternion::ID);
 
-                let end = min(elem1.end(), elem2.end());
-                SeqElement::new(elem1.start(), end, Cached::new(pos, cache.vel))
+                let end = min(elem.end(), elem2.end());
+                SeqElement::new(elem.start(), end, Cached::new(pos, cache.vel))
             }
         }
             .expect("SeqElement should be valid!");
@@ -161,7 +274,7 @@ impl Controller {
                 .map(|e| (*id, e.start()))
         }).flatten().collect::<Vec<_>>();
         pairs.sort_by_key(|&(_, time)| time);
-        
+
         pairs.into_iter()
             .map(|(id, time)| self.cache_one(id, time))
             .fold(Some(true), |acc, val| match (acc, val) {

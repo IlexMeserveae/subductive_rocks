@@ -4,6 +4,7 @@ use std::ops::{Add, Div, Mul, Neg, Sub};
 #[derive(Copy, Clone, Debug)]
 pub struct Quaternion { pub x: f64, pub v: QVector }
 impl Quaternion {
+    pub const ID: Quaternion = Self::new(1.0, 0.0, 0.0, 0.0);
     pub const fn pair(x: f64, v: QVector) -> Quaternion { Quaternion { x, v } }
     pub const fn new(x: f64, i: f64, j: f64, k: f64) -> Quaternion {
         Quaternion::pair(x, QVector::new(i, j, k))

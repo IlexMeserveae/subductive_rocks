@@ -7,6 +7,12 @@ impl AxisAngle {
     pub const fn new(inc: Radians, azi: Radians, rot: Radians) -> AxisAngle {
         AxisAngle { inc, azi, rot }
     }
+    pub fn from_degrees(inc: f64, azi: f64, rot: f64) -> AxisAngle {
+        AxisAngle::new(Radians::from_degrees(inc),
+                       Radians::from_degrees(azi),
+                       Radians::from_degrees(rot))
+    }
+
     pub fn inc(&self) -> Radians { self.inc }
     pub fn azi(&self) -> Radians { self.azi }
     pub fn rot(&self) -> Radians { self.rot }
