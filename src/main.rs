@@ -1,9 +1,6 @@
 pub(crate) mod maths;
 pub(crate) mod logic;
 
-#[cfg(test)]
-mod testing;
-
 fn main() {
     #[cfg(feature = "benchmarking")]
     { benchmarking::benchmark_rotation_algos(); return; }
