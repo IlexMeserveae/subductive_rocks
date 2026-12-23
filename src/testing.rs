@@ -145,11 +145,11 @@ mod test_logic {
 
         let seq = test_seq_parsing();
 
-        let r1 = controller.insert_seq(PlateId::force(100), seq[0].clone());
-        let r2 = controller.insert_seq(PlateId::force(200), seq[1].clone());
-        let r3 = controller.insert_seq(PlateId::force(300), seq[2].clone());
-        let r4 = controller.insert_seq(PlateId::force(400), seq[3].clone());
-        let r5 = controller.insert_seq(PlateId::force(200), seq[1].clone());
+        let r1 = controller.insert_seq(PlateId(100), seq[0].clone());
+        let r2 = controller.insert_seq(PlateId(200), seq[1].clone());
+        let r3 = controller.insert_seq(PlateId(300), seq[2].clone());
+        let r4 = controller.insert_seq(PlateId(400), seq[3].clone());
+        let r5 = controller.insert_seq(PlateId(200), seq[1].clone());
 
         assert_eq!(r1, true);
         assert_eq!(r2, true);
@@ -175,9 +175,9 @@ mod test_logic {
         assert!(i2.is_ok());
         assert!(i3.is_ok());
 
-        let r1 = controller.insert_instruction(PlateId::force(100), i1.unwrap());
-        let r2 = controller.insert_instruction(PlateId::force(200), i2.unwrap());
-        let r3 = controller.insert_instruction(PlateId::force(300), i3.unwrap());
+        let r1 = controller.insert_instruction(PlateId(100), i1.unwrap());
+        let r2 = controller.insert_instruction(PlateId(200), i2.unwrap());
+        let r3 = controller.insert_instruction(PlateId(300), i3.unwrap());
 
         assert_eq!(r1, true);
         assert_eq!(r2, true);
@@ -190,7 +190,7 @@ mod test_logic {
     fn test_cache() {
         let mut controller = test_insert_inst();
 
-        let result = controller.cache_many(GeoTime::zero());
+        let result = controller.cache_many_instructions(GeoTime::zero());
 
         assert_eq!(result, Some(true));
     }

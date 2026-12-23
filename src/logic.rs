@@ -1,18 +1,16 @@
-use core::str::Lines;
 use crate::maths::quaternions::Quaternion;
 use crate::maths::{AxisAngle, QVector};
-use std::cmp::min;
-use std::collections::HashMap;
-use std::num::NonZero;
+use core::str::Lines;
+use std::cmp::PartialOrd;
+use std::collections::{HashMap, VecDeque};
 use std::ops::Neg;
 use std::ops::{Add, AddAssign};
 use std::str::FromStr;
+use BoundType::{Exclusive, Inclusive};
+use SeqBound::{End, Start};
 
-#[derive(Eq, PartialEq, Hash, Copy, Clone, Debug)]
-pub struct PlateId(pub NonZero<u32>);
-impl PlateId {
-    pub fn force(id: u32) -> PlateId { PlateId(NonZero::new(id).unwrap()) }
-}
+#[derive(Eq, PartialEq, PartialOrd, Ord, Hash, Copy, Clone, Debug)]
+pub struct PlateId(pub u32);
 
 #[derive(Default, Ord, PartialOrd, Eq, PartialEq, Copy, Clone, Debug)]
 pub struct GeoTime { kyr: u32 }
@@ -38,12 +36,19 @@ impl<T> SeqElement<T> {
 
         Self { start, end, value }.into()
     }
-    pub fn start(&self) -> GeoTime { self.start }
-    pub fn end(&self) -> GeoTime { self.end }
+    pub fn bound(&self, bound: SeqBound) -> GeoTime {
+        match bound {
+            Start => self.start,
+            End => self.end,
+        }
+    }
     pub fn value(&self) -> &T { &self.value }
     pub fn value_mut(&mut self) -> &mut T { &mut self.value }
     pub fn as_ref(&self) -> SeqElement<&T> {
         SeqElement { start: self.start, end: self.end,  value: self.value() }
+    }
+    pub fn as_mut(&mut self) -> SeqElement<&mut T> {
+        SeqElement { start: self.start, end: self.end, value: self.value_mut() }
     }
 }
 impl<T: Clone> SeqElement<&T> {
@@ -51,6 +56,11 @@ impl<T: Clone> SeqElement<&T> {
         SeqElement { start: self.start, end: self.end, value: T::clone(self.value()) }
     }
 }
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum SeqBound { Start, End }
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum BoundType { Inclusive, Exclusive }
 
 #[derive(Clone)]
 pub struct Sequence<T> { seq: Vec<SeqElement<T>> }
@@ -70,39 +80,47 @@ impl<T> Sequence<T> {
         let in_order = seq.iter().is_sorted_by(|&a, &b| a.end <= b.start);
         if in_order { Self { seq }.into() } else { None }
     }
-    pub fn start(&self) -> Option<GeoTime> { self.seq.first().map(SeqElement::start) }
-    pub fn end(&self) -> Option<GeoTime> { self.seq.last().map(SeqElement::end) }
-    pub fn contains(&self, time: GeoTime) -> bool {
-        let l = if let Some(start) = self.start() { start <= time } else { false };
-        let u = if let Some(end) = self.end() { time < end } else { false };
-        l && u
+    pub fn bound(&self, bound: SeqBound) -> Option<GeoTime> {
+        self.seq.first().map(|e| e.bound(bound))
+    }
+    pub fn contains(&self, upper: BoundType, time: GeoTime) -> bool {
+        match (self.bound(Start), self.bound(End)) {
+            (Some(start), Some(end)) => match upper {
+                Inclusive => start <= time && time <= end,
+                Exclusive => start <= time && time < end,
+            }
+            _ => false
+        }
+    }
+    pub fn bounds(&self, bound: SeqBound) -> VecDeque<GeoTime> {
+        self.seq.iter().map(|e| e.bound(bound)).collect()
     }
     pub fn push(&mut self, element: SeqElement<T>) -> bool {
-        if let Some(end) = self.end() && element.start != end { return false; }
-
-        self.seq.push(element);
-        true
+        let end = self.bound(End).unwrap_or_default();
+        if end == element.bound(Start) {
+            self.seq.push(element);
+            true
+        }
+        else { false }
     }
     pub fn pop(&mut self) -> Option<SeqElement<T>> { self.seq.pop() }
-    pub fn get_inclusive(&self, time: GeoTime) -> Option<SeqElement<&T>> {
-        if time < self.start()? || time > self.end()? { return None; }
-        let idx = self.seq.binary_search_by_key(&time, SeqElement::start)
+    pub fn get(&self, upper: BoundType, time: GeoTime) -> Option<SeqElement<&T>> {
+        if !self.contains(upper, time) { return None; }
+        let idx = self.seq.binary_search_by_key(&time, |e| e.bound(Start))
             .unwrap_or_else(|idx| idx - 1);
 
         (&self.seq[idx]).as_ref().into()
     }
-    pub fn get_exclusive(&self, time: GeoTime) -> Option<SeqElement<&T>> {
-        if time == self.end()? { return None; }
-        self.get_inclusive(time)
+
+    pub fn get_exactly(&self, bound: SeqBound, time: GeoTime) -> Option<SeqElement<&T>> {
+        let idx = self.seq.binary_search_by_key(&time, |e| e.bound(bound)).ok()?;
+        self.seq[idx].as_ref().into()
     }
-    pub fn get_exactly(&self, time: GeoTime) -> Option<&T> {
-        let idx = self.seq.binary_search_by_key(&time, SeqElement::start).ok()?;
-        self.seq[idx].value().into()
+    pub fn get_exactly_mut(&mut self, bound: SeqBound, time: GeoTime) -> Option<SeqElement<&mut T>> {
+        let idx = self.seq.binary_search_by_key(&time, |e| e.bound(bound)).ok()?;
+        self.seq[idx].as_mut().into()
     }
-    pub fn get_exactly_mut(&mut self, time: GeoTime) -> Option<&mut T> {
-        let idx = self.seq.binary_search_by_key(&time, SeqElement::start).ok()?;
-        self.seq[idx].value_mut().into()
-    }
+
     pub fn iter(&self) -> impl Iterator<Item = &SeqElement<T>> {
         self.seq.iter()
     }
@@ -138,7 +156,7 @@ fn parse_instruction(str: &str) -> Option<SeqElement<Instruction>> {
             Instruction::Absolute(aa.to_vector())
         }
         "follow" | "f" => {
-            let id = split.next()?.parse::<NonZero<u32>>().ok()?;
+            let id = split.next()?.parse::<u32>().ok()?;
 
             Instruction::Relative(PlateId(id))
         }
@@ -157,7 +175,7 @@ pub fn parse_sequence(lines: Lines) -> Option<Sequence<Instruction>> {
 }
 pub fn parse_id(str: &str) -> Option<PlateId> {
     let mut split = str.split(':');
-    let id = split.next()?.parse::<NonZero<u32>>().ok()?;
+    let id = split.next()?.parse::<u32>().ok()?;
 
     if !split.next()?.trim()
         .split('#').next()?
@@ -211,6 +229,15 @@ pub enum Instruction {
     Absolute(QVector),
     Relative(PlateId),
 }
+
+impl Instruction {
+    pub fn valid_with_id(&self, id: PlateId) -> bool {
+        match self {
+            Instruction::Absolute(_) => true,
+            Instruction::Relative(parent) => id < *parent,
+        }
+    }
+}
 impl Default for Instruction {
     fn default() -> Self { Instruction::Absolute(QVector::default()) }
 }
@@ -221,8 +248,14 @@ impl Cached {
     pub fn new(pos: Quaternion, vel: QVector) -> Cached {
         Cached { pos, vel }
     }
-    pub fn calculate(&self, curr: GeoTime, start: GeoTime) -> Quaternion {
-        self.pos * ((curr.myr() - start.myr()) * self.vel).exp()
+}
+impl SeqElement<&Cached> {
+    pub fn calculate(&self, curr: GeoTime) -> Quaternion {
+        let pos = self.value.pos;
+        let vel = self.value.vel;
+        let start = self.start.myr();
+
+        pos * ((curr.myr() - start) * vel).exp()
     }
 }
 
@@ -233,102 +266,99 @@ pub struct Controller {
 impl Controller {
     pub fn new() -> Self { Self { instructions: HashMap::new(), cache: HashMap::new() } }
     pub fn insert_seq(&mut self, id: PlateId, seq: Sequence<Instruction>) -> bool {
-        if self.instructions.contains_key(&id) || seq.follows(id) { return false; }
+        if self.instructions.contains_key(&id) { return false; }
+        if seq.iter().any(|elem| !elem.value().valid_with_id(id)) { return false; }
 
         self.instructions.insert(id, seq);
         true
     }
-    pub fn insert_instruction(&mut self, id: PlateId, inst: SeqElement<Instruction>) -> bool {
-        self.instructions.entry(id).or_insert_with(|| Sequence::empty()).push(inst)
+    pub fn insert_instruction(&mut self, id: PlateId, elem: SeqElement<Instruction>) -> bool {
+        if !elem.value().valid_with_id(id) { return false; }
+
+        self.instructions.entry(id)
+            .or_insert_with(|| Sequence::empty())
+            .push(elem)
     }
-    pub fn get_instructions(&self, id: PlateId) -> Option<&Sequence<Instruction>> {
-        self.instructions.get(&id)
-    }
-    pub fn get_instructions_mut(&mut self, id: PlateId) -> Option<&mut Sequence<Instruction>> {
-        self.instructions.get_mut(&id)
-    }
-    pub fn get_cache(&self, id: PlateId) -> Option<&Sequence<Cached>> {
-        self.cache.get(&id)
-    }
-    pub fn get_cache_mut(&mut self, id: PlateId) -> Option<&mut Sequence<Cached>> {
-        self.cache.get_mut(&id)
-    }
+
     pub fn get_position(&self, id: PlateId, time: GeoTime) -> Option<Quaternion> {
-        self.cache.get(&id)?.get_inclusive(time).map(|elem| elem.value.calculate(time, elem.start))
+        self.cache.get(&id)?.get(Inclusive, time)
+            .map(|elem| elem.calculate(time))
     }
-    fn fetch_inclusive(&self, id: PlateId, time: GeoTime) -> Option<Result<SeqElement<&Cached>, ()>> {
-        match self.cache.get(&id) {
-            Some(seq) => Ok(seq.get_inclusive(time)?),
-            None => Err(()),
-        }.into()
+    fn insert_cached(&mut self, id: PlateId, elem: SeqElement<Cached>) -> bool {
+        self.cache.entry(id)
+            .or_insert_with(|| Sequence::empty())
+            .push(elem).into()
     }
-    fn fetch_exclusive(&self, id: PlateId, time: GeoTime) -> Option<Result<SeqElement<&Cached>, ()>> {
-        match self.cache.get(&id) {
-            Some(seq) => Ok(seq.get_exclusive(time)?),
-            None => Err(()),
-        }.into()
+    fn time_is_cached(&self, id: PlateId, time: GeoTime) -> bool {
+        self.cache.get(&id).map_or(false, |seq|
+            seq.contains(Exclusive, time))
     }
+    fn cache_relative(&mut self, id: PlateId, start: GeoTime, end: GeoTime,
+                      position: Quaternion, parent_id: PlateId) -> Option<bool> {
+        self.cache_time(parent_id, start)?;
 
-    pub fn cache_one(&mut self, id: PlateId, time: GeoTime) -> Option<bool> {
-        if self.cache.get(&id).map_or(false, |seq|
-            seq.contains(time)) { return Some(false); }
+        let parent_elem_cached = self.cache
+            .get(&parent_id).expect("Already cached!")
+            .get(Exclusive, start).expect("Already cached!");
 
-        let elem = self.instructions.get(&id)?.get_exclusive(time)?;
+        let parent_end = parent_elem_cached.bound(End);
 
-        let result = match **elem.value() {
-            Instruction::Absolute(vel) => {
-                match self.fetch_inclusive(id, elem.start())? {
-                    Ok(elem2) => {
-                        let pos = elem2.value().calculate(elem.start(), elem2.start());
-                        SeqElement::new(elem.start(), elem.end(), Cached::new(pos, vel))
-                    }
-                    Err(()) => {
-                        let pos = Quaternion::default();
-                        SeqElement::new(elem.start(), elem.end(), Cached::new(pos, vel))
-                    },
-                }
-            }
-            Instruction::Relative(id2) => {
-                match self.fetch_exclusive(id2, time)? {
-                    Ok(elem2) => {
-                        let cache = elem2.value();
-                        let pos = self.get_position(id, elem.start())
-                            .unwrap_or_else(|| Quaternion::ID);
+        let velocity = parent_elem_cached.value().vel;
+        let cached = Cached::new(position, velocity);
+        let elem_cached = SeqElement::new(start, end, cached)?;
+        let r1 = self.insert_cached(id, elem_cached.clone());
 
-                        let end = min(elem.end(), elem2.end());
-                        SeqElement::new(elem.start(), end, Cached::new(pos, cache.vel))
-                    },
-                    Err(()) => {
-                        let pos = self.get_position(id, elem.start())
-                            .unwrap_or_else(|| Quaternion::ID);
-                        let vel = QVector::default();
+        if parent_end < end {
+            let position = elem_cached.as_ref().calculate(start);
+            let start = parent_end;
+            let r2 = self.cache_relative(
+                id, start, end, position, parent_id)?;
 
-                        SeqElement::new(elem.start(), elem.end(), Cached::new(pos, vel))
-                    }
-                }
+            (r1 && r2).into()
+        }
+        else { r1.into() }
+    }
+    pub fn cache_elem(&mut self, id: PlateId, elem: SeqElement<Instruction>) -> Option<bool> {
+        if !self.time_is_cached(id, elem.bound(Start)) { return false.into(); }
+
+        let start = elem.bound(Start);
+        let end = elem.bound(End);
+        let position = self.get_position(id, start)
+            .unwrap_or_default();
+
+        match *elem.value() {
+            Instruction::Relative(parent_id) =>
+                self.cache_relative(id, start, end, position, parent_id),
+
+            Instruction::Absolute(velocity) => {
+                let cached = Cached::new(position, velocity);
+                let cached_elem = SeqElement::new(start, end, cached)
+                    .expect("Start should come before end!!");
+
+                self.insert_cached(id, cached_elem).into()
             }
         }
-            .expect("SeqElement should be valid!");
-
-        let seq = self.cache.entry(id)
-            .or_insert_with(|| Sequence::empty());
-
-        seq.push(result).into()
     }
-    pub fn cache_many(&mut self, start: GeoTime) -> Option<bool> {
-        let mut pairs = self.instructions.iter().map(|(id, seq)| {
-            seq.iter().filter(|&e| e.start() >= start)
-                .map(|e| (*id, e.start()))
-        }).flatten().collect::<Vec<_>>();
-        pairs.sort_by_key(|&(_, time)| time);
+    pub fn cache_time(&mut self, id: PlateId, time: GeoTime) -> Option<bool> {
+        if self.time_is_cached(id, time) { return false.into(); }
 
-        pairs.into_iter()
-            .inspect(|&p| println!("{:?}", p))
-            .map(|(id, time)| self.cache_one(id, time))
-            .inspect(|&c| println!("{c:?}"))
-            .fold(Some(true), |acc, val| match (acc, val) {
-                (Some(a), Some(b)) => Some(a && b),
-                _ => None
-            })
+        let elem = self.instructions.get(&id)?.get(Exclusive, time)?;
+        self.cache_elem(id, elem.cloned())
+    }
+    pub fn cache_many_instructions(&mut self, start: GeoTime) -> Option<bool> {
+        let mut seq_elements = self.instructions.iter()
+           .map(|(id, seq)| seq.iter().map(|elem| (*id, elem.clone())))
+           .flatten()
+           .filter(|(_, elem)| elem.bound(Start) < start)
+           .collect::<Vec<_>>();
+
+        seq_elements.sort_by_key(|(_, elem)| elem.bound(Start));
+
+        let mut result = true;
+        for (id, elem) in seq_elements {
+            result &= self.cache_elem(id, elem)?
+        };
+
+        result.into()
     }
 }
