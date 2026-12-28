@@ -12,7 +12,7 @@ impl Instruction {
     pub fn valid_with_id(&self, id: PlateId) -> bool {
         match self {
             Instruction::Absolute(_) => true,
-            Instruction::Relative(parent) => id < *parent,
+            Instruction::Relative(parent) => *parent < id,
         }
     }
 }

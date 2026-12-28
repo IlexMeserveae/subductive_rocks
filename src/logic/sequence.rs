@@ -56,7 +56,11 @@ impl<T> Sequence<T> {
         if in_order { Self { seq }.into() } else { None }
     }
     pub fn bound(&self, bound: SeqBound) -> Option<GeoTime> {
-        self.seq.first().map(|e| e.bound(bound))
+        match bound {
+            Start => self.seq.first(),
+            End => self.seq.last(),
+        }?
+            .bound(bound).into()
     }
     pub fn contains(&self, upper: BoundType, time: GeoTime) -> bool {
         match (self.bound(Start), self.bound(End)) {
@@ -71,12 +75,11 @@ impl<T> Sequence<T> {
         self.seq.iter().map(|e| e.bound(bound)).collect()
     }
     pub fn push(&mut self, element: SeqElement<T>) -> bool {
-        let end = self.bound(End).unwrap_or_default();
-        if end == element.bound(Start) {
+        if let Some(end) = self.bound(End) &&
+            end != element.bound(Start) { return false }
+
             self.seq.push(element);
             true
-        }
-        else { false }
     }
     pub fn pop(&mut self) -> Option<SeqElement<T>> { self.seq.pop() }
     pub fn get(&self, upper: BoundType, time: GeoTime) -> Option<SeqElement<&T>> {

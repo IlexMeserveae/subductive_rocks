@@ -3,7 +3,17 @@ use crate::maths::AxisAngle;
 use std::ops::Neg;
 use std::str::{FromStr, Lines};
 
-pub struct SpinParagraph(PlateId, Sequence<Instruction>);
+pub struct SpinParagraph { id: PlateId, seq: Sequence<Instruction> }
+impl SpinParagraph {
+    pub fn new(id: PlateId, seq: Sequence<Instruction>) -> Option<SpinParagraph> {
+        if !seq.valid_with_id(id) { return None; }
+
+        SpinParagraph { id, seq }.into()
+    }
+    pub fn id(&self) -> PlateId { self.id }
+    pub fn seq(&self) -> &Sequence<Instruction> { &self.seq }
+    pub fn into_seq(self) -> Sequence<Instruction> { self.seq }
+}
 
 fn parse_signed_f64(s: &str) -> Option<f64> {
     match &s[0..=0] {
@@ -65,9 +75,7 @@ pub fn parse_spin_paragraph(str: &str) -> Option<SpinParagraph> {
     let id = parse_id(lines.next()?)?;
     let seq = parse_sequence(lines)?;
 
-    if seq.follows(id) { return None; }
-
-    SpinParagraph(id, seq).into()
+    SpinParagraph::new(id, seq)
 }
 
 impl FromStr for GeoTime {
@@ -98,5 +106,23 @@ impl FromStr for SpinParagraph {
     type Err = ();
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         parse_spin_paragraph(s).ok_or(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::logic::{Instruction, Sequence};
+    use crate::logic::parsing::SpinParagraph;
+    use crate::logic::tests::sample_para_strs;
+
+    #[test]
+    fn test_seq_parsing() {
+        let seqs = sample_para_strs()
+            .map(str::parse::<SpinParagraph>);
+
+        let results = seqs.each_ref()
+            .map(Result::is_ok);
+
+        assert_eq!(results, [true, true, false, true, false, false, true]);
     }
 }

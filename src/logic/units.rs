@@ -17,3 +17,22 @@ impl Add for GeoTime {
     type Output = GeoTime;
     fn add(mut self, rhs: Self) -> GeoTime { self += rhs; self }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    
+    #[test]
+    fn test_add() {
+        let tests = vec![
+            (0, 0, 0),
+            (170, 0, 170),
+            (0, 130, 130),
+            (25, 635, 660),
+        ];
+        
+        for (l, r, e) in tests {
+            assert_eq!(l + r, e);
+        } 
+    }
+}
